@@ -1,0 +1,558 @@
+# ROS2 GR00T Policy 推論伺服器
+
+這個專案把 GR00T policy 包成 ROS2 service，讓外部機器人、模擬器或測試程式可以透過 ROS2 request 呼叫模型推論。
+
+專案定位是「對外推論 API」，不是 dataset evaluation script。它不會讀 `demo_data`、不會計算 GT vs prediction、也不會輸出比較圖；那些功能仍屬於 `~/Isaac-GR00T/scripts/deployment/standalone_inference_script.py`。
+
+## 專案位置
+
+```text
+~/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server
+```
+
+## 專案結構
+
+```text
+ROS2-GR00T-Policy-Inference-Server
+├── gr00t_policy_interfaces
+│   ├── CMakeLists.txt
+│   ├── package.xml
+│   └── srv
+│       ├── GrootGetSpec.srv
+│       └── GrootInfer.srv
+├── gr00t_policy_srv
+│   ├── package.xml
+│   ├── setup.py
+│   ├── setup.cfg
+│   ├── resource
+│   │   └── gr00t_policy_srv
+│   └── gr00t_policy_srv
+│       ├── __init__.py
+│       ├── groot_runner.py
+│       ├── groot_service_node.py
+│       └── test_groot_client.py
+└── README.md
+```
+
+## 核心檔案
+
+| 檔案 | 說明 |
+| --- | --- |
+| `gr00t_policy_interfaces/srv/GrootInfer.srv` | 推論 request/response 介面。 |
+| `gr00t_policy_interfaces/srv/GrootGetSpec.srv` | 查詢目前載入模型需要的 modality keys、horizon、dimension。 |
+| `gr00t_policy_srv/groot_runner.py` | 載入 GR00T、整理 observation、呼叫 `policy.get_action()`、攤平 action chunk。 |
+| `gr00t_policy_srv/groot_service_node.py` | ROS2 service node，提供 `/groot_infer` 和 `/groot_get_spec`。 |
+| `gr00t_policy_srv/test_groot_client.py` | mock client，送隨機 RGB image 和 zero/指定 state 做 smoke test。 |
+
+## 執行架構
+
+server 啟動時會載入一個 GR00T model，模型會常駐記憶體或 GPU。每次 `/groot_infer` request 送入一筆 observation：
+
+- `video_keys` / `video_images`：RGB image，key 對應 GR00T video modality name。
+- `state_keys` / `state_values` / `state_dims`：state vector，key 對應 GR00T state modality name。
+- `instruction`：language instruction。
+
+server 會將 ROS request 轉成 GR00T 需要的 nested observation：
+
+```python
+observation["video"][key]     # (1, T, H, W, 3), uint8
+observation["state"][key]     # (1, T, D), float32
+observation["language"][key]  # [[instruction]]
+```
+
+接著呼叫：
+
+```python
+action, info = policy.get_action(observation)
+```
+
+response 會把 action chunk 攤平成：
+
+```text
+action_keys
+action_values
+action_dims
+action_horizon
+```
+
+對每個 `action_keys[i]`，從 `action_values` 取出 `action_horizon * action_dims[i]` 個數值，reshape 成：
+
+```python
+(action_horizon, action_dims[i])
+```
+
+## 環境需求
+
+執行 server 的 Python 環境必須同時能 import：
+
+- `gr00t`
+- `transformers`
+- `torch`
+- `rclpy`
+- `cv_bridge`
+- `gr00t_policy_srv`
+- `gr00t_policy_interfaces`
+
+目前實測可用的方式是使用 `~/Isaac-GR00T/.venv`：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash
+```
+
+不建議直接用：
+
+```bash
+ros2 run gr00t_policy_srv groot_service_node
+```
+
+原因是目前 `ros2 run` 產生的 executable 使用的是：
+
+```text
+#!/usr/bin/python3
+```
+
+也就是系統 Python。若系統 Python 沒有安裝 `transformers`、`torch` 等 GR00T dependencies，就會出現：
+
+```text
+ModuleNotFoundError: No module named 'transformers'
+```
+
+因此建議用：
+
+```bash
+python -m gr00t_policy_srv.groot_service_node
+```
+
+這樣會使用目前已 activate 的 Python 環境。
+
+## 安裝 GR00T
+
+如果尚未安裝 GR00T package，先執行：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/Isaac-GR00T
+pip install -e .
+```
+
+`groot_runner.py` 也提供 import fallback。當目前 Python 環境找不到 `gr00t` 時，會依序嘗試：
+
+1. ROS 參數 `gr00t_repo_path`
+2. 環境變數 `GR00T_REPO_PATH`
+3. 預設路徑 `~/Isaac-GR00T`
+
+所以啟動 server 時建議明確指定：
+
+```bash
+-p gr00t_repo_path:=/home/robertlo/Isaac-GR00T
+```
+
+## Build
+
+第一次建立 package，或有改 ROS2 package 內容時，需要 build。
+
+```bash
+conda deactivate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+
+colcon build --symlink-install --packages-up-to gr00t_policy_srv
+
+source install/setup.bash
+```
+
+如果有修改 `.srv` 介面，建議用乾淨一點的 build：
+
+```bash
+conda deactivate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+
+colcon build --symlink-install --packages-up-to gr00t_policy_srv \
+  --cmake-clean-cache
+
+source install/setup.bash
+```
+
+## 何時需要重新 build
+
+| 情況 | 是否需要 build |
+| --- | --- |
+| 修改 `groot_runner.py`、`groot_service_node.py`、`test_groot_client.py` | 建議 build，並重啟 server/client。 |
+| 修改 `.srv` 介面 | 一定要 build，並重新 source `install/setup.bash`。 |
+| 修改 `package.xml`、`setup.py`、`CMakeLists.txt` | 要 build。 |
+| 只換 `model_path`、`instruction`、`device`、`embodiment_tag` | 不需要 build，只要重啟 server 或 client。 |
+| 新開 terminal | 不需要 build，但一定要重新 source ROS2 和 workspace setup。 |
+
+## Terminal A：啟動推論 Server
+
+以下範例使用你原本 standalone inference 使用的權重：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=nvidia/GR00T-N1.6-3B \
+  -p embodiment_tag:=GR1 \
+  -p device:=cuda \
+  -p inference_mode:=pytorch
+```
+
+server 啟動成功後，會顯示目前模型的 video/state/action keys，例如 GR1 會看到類似：
+
+```text
+video_keys=['ego_view_bg_crop_pad_res256_freq20']
+state_keys=['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
+action_keys=['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
+```
+
+第一次使用 Hugging Face model id，例如 `nvidia/GR00T-N1.6-3B`，可能會下載權重，因此啟動會比較久。
+
+## Terminal B：測試 Client
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.test_groot_client \
+  --instruction "Pick up the object."
+```
+
+mock client 會先呼叫 `/groot_get_spec`，再依照回傳 spec 建立一筆測試 request：
+
+- image：隨機 RGB image
+- state：預設 zero vector
+- instruction：CLI 傳入的字串
+
+如果成功，會看到：
+
+```text
+====== GR00T SPEC ======
+success: True
+message: ok
+...
+
+====== GR00T INFER RESULT ======
+success: True
+message: inference success
+left_arm: shape=(16, 7)
+...
+```
+
+這表示 ROS2 service 和 GR00T 推論流程已經成功跑通。
+
+## 指定測試 State
+
+`test_groot_client.py` 可以用 `--state KEY=v1,v2,...` 覆蓋某個 state key。可重複指定多個 key：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.test_groot_client \
+  --instruction "Pick up the object." \
+  --state left_arm=0,0,0,0,0,0,0 \
+  --state right_arm=0,0,0,0,0,0,0 \
+  --state left_hand=0,0,0,0,0,0 \
+  --state right_hand=0,0,0,0,0,0 \
+  --state waist=0,0,0
+```
+
+如果某個 state 的 horizon 大於 1，而你只提供單步 dimension，client 會自動 tile 到需要的 horizon。
+
+## 查詢目前模型規格
+
+也可以直接用 ROS2 service call 查 spec：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+ros2 service call /groot_get_spec gr00t_policy_interfaces/srv/GrootGetSpec \
+  "{include_details: true}"
+```
+
+目前 GR1 + `nvidia/GR00T-N1.6-3B` 實測會回傳類似：
+
+```text
+video_keys: ['ego_view_bg_crop_pad_res256_freq20']
+video_horizon: 1
+state_keys: ['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
+state_horizon: 1
+state_dims: [7, 7, 6, 6, 3]
+language_keys: ['task']
+language_horizon: 1
+action_keys: ['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
+action_horizon: 16
+action_dims: [7, 7, 6, 6, 3]
+```
+
+## Service API
+
+### `/groot_get_spec`
+
+型別：
+
+```text
+gr00t_policy_interfaces/srv/GrootGetSpec
+```
+
+request：
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `include_details` | `bool` | 保留欄位，目前設 `true` 即可。 |
+
+response：
+
+| 欄位 | 說明 |
+| --- | --- |
+| `success` / `message` | 是否成功與狀態訊息。 |
+| `model_path` | 目前載入的 model path 或 Hugging Face model id。 |
+| `embodiment_tag` | 目前使用的 embodiment tag。 |
+| `video_keys` / `video_horizon` | video modality keys 與 temporal horizon。 |
+| `state_keys` / `state_horizon` / `state_dims` | state keys、temporal horizon、每個 state key 的 dimension。 |
+| `language_keys` / `language_horizon` | language keys 與 horizon。 |
+| `action_keys` / `action_horizon` / `action_dims` | action keys、action chunk horizon、每個 action key 的 dimension。 |
+
+### `/groot_infer`
+
+型別：
+
+```text
+gr00t_policy_interfaces/srv/GrootInfer
+```
+
+request：
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `instruction` | `string` | 給 GR00T 的語言任務描述。 |
+| `video_keys` | `string[]` | 每張 image 對應的 video key。 |
+| `video_images` | `sensor_msgs/Image[]` | RGB image。server 用 `rgb8` 讀取。 |
+| `state_keys` | `string[]` | state keys。 |
+| `state_values` | `float32[]` | 所有 state array 攤平後串接的數值。 |
+| `state_dims` | `int32[]` | 每個 state key 在 `state_values` 中佔用多少個 float。 |
+| `reset_episode` | `bool` | 若為 true，該次推論前會呼叫 `policy.reset({})`。 |
+
+response：
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `success` | `bool` | 推論是否成功。 |
+| `message` | `string` | 狀態訊息或錯誤原因。 |
+| `action_keys` | `string[]` | action key 清單。 |
+| `action_values` | `float32[]` | 攤平後的 action chunk。 |
+| `action_dims` | `int32[]` | 每個 action key 的 dimension。 |
+| `action_horizon` | `uint32` | action chunk 的 temporal horizon。 |
+
+## Request 資料格式
+
+### Video
+
+`video_keys` 和 `video_images` 依 index 成對：
+
+```text
+video_keys[i] 對應 video_images[i]
+```
+
+如果某個 video key 需要多個 temporal frames，可以重複 key：
+
+```text
+video_keys = ["camera", "camera", "camera"]
+video_images = [frame0, frame1, frame2]
+```
+
+如果模型需要的 video horizon 大於 1，但 request 只送一張圖，runner 會自動複製同一張圖到需要的 horizon。
+
+### State
+
+`state_values` 是所有 state 攤平後串接起來的 array；`state_dims` 表示每個 key 佔用多少個值。
+
+例如：
+
+```text
+state_keys = ["left_arm", "waist"]
+state_values = [l0, l1, ..., l6, w0, w1, w2]
+state_dims = [7, 3]
+```
+
+runner 會依模型的 `state_horizon` reshape 成：
+
+```python
+(1, state_horizon, D)
+```
+
+如果模型的 `state_horizon` 是 1，`state_dims` 通常就是該 state key 的 dimension。
+
+### Action
+
+response 的 action 是 chunk，不一定只是一個 timestep。以目前 GR1 權重為例：
+
+```text
+action_horizon = 16
+```
+
+client 可以自行決定要執行前幾步，例如只取前 8 步：
+
+```python
+actions_to_execute = action[:8]
+```
+
+## Server 參數
+
+| ROS 參數 | 預設值 | 說明 |
+| --- | --- | --- |
+| `model_path` | 空字串 | 必填。可為本機 model/checkpoint 目錄，或 Hugging Face model id，例如 `nvidia/GR00T-N1.6-3B`。 |
+| `embodiment_tag` | `NEW_EMBODIMENT` | 可填 enum name，例如 `GR1`，或 enum value，例如 `gr1`。 |
+| `device` | `cuda` | 可填 `cuda`、`cuda:0` 或 `cpu`。 |
+| `inference_mode` | `pytorch` | 可填 `pytorch` 或 `tensorrt`。 |
+| `trt_engine_path` | 空字串 | TensorRT mode 時必填。 |
+| `compile_model` | `false` | PyTorch mode 下啟用 `torch.compile`；第一次推論會比較慢。 |
+| `strict` | `true` | 是否使用 GR00T policy validation。 |
+| `seed` | `-1` | 設為非負整數時會設定 random seed。 |
+| `gr00t_repo_path` | 空字串 | 當 Python 找不到 `gr00t` package 時，用來指定 Isaac-GR00T repo 路徑。 |
+
+## TensorRT 模式
+
+`groot_runner.py` 有保留 TensorRT DiT wrapper，可用 `inference_mode:=tensorrt` 啟動：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=/path/to/gr00t/model \
+  -p embodiment_tag:=GR1 \
+  -p device:=cuda:0 \
+  -p inference_mode:=tensorrt \
+  -p trt_engine_path:=/path/to/dit_model_bf16.trt
+```
+
+TensorRT 模式需要目前 Python 環境有 `tensorrt`，且 CUDA 可用。
+
+## Troubleshooting
+
+### `ModuleNotFoundError: No module named 'gr00t'`
+
+代表目前 Python 找不到 Isaac-GR00T。請確認有指定：
+
+```bash
+-p gr00t_repo_path:=/home/robertlo/Isaac-GR00T
+```
+
+或設定：
+
+```bash
+export GR00T_REPO_PATH=/home/robertlo/Isaac-GR00T
+```
+
+### `ModuleNotFoundError: No module named 'transformers'`
+
+代表目前 Python 不是 GR00T 的 ML 環境。請不要用 `ros2 run`，改用：
+
+```bash
+source ~/Isaac-GR00T/.venv/bin/activate
+python -m gr00t_policy_srv.groot_service_node --ros-args ...
+```
+
+### `Missing required GR00T key`
+
+代表 request 沒有送模型需要的 video/state key。先查：
+
+```bash
+ros2 service call /groot_get_spec gr00t_policy_interfaces/srv/GrootGetSpec \
+  "{include_details: true}"
+```
+
+再依回傳的 `video_keys`、`state_keys` 準備 request。
+
+### 推論成功但動作看起來沒有意義
+
+`test_groot_client.py` 是 smoke test，送的是隨機 image 和 zero state，不代表真實任務行為。要得到有意義的 action，需要由真實 robot 或 simulator 送入正確 camera frame、robot state 和 language instruction。
+
+### 沒有輸出 GT vs prediction 圖
+
+這是正常的。ROS2 server 版不讀 dataset，也沒有 ground truth action。若要 GT vs prediction 圖，請跑原本 standalone script，或另外新增 dataset evaluation client。
+
+## 與 standalone inference 的差異
+
+原本 standalone 用法：
+
+```bash
+python scripts/deployment/standalone_inference_script.py \
+  --model-path nvidia/GR00T-N1.6-3B \
+  --dataset-path demo_data/gr1.PickNPlace \
+  --embodiment-tag GR1 \
+  --traj-ids 0 \
+  --inference-mode pytorch \
+  --action-horizon 8
+```
+
+standalone 會：
+
+- 讀 dataset。
+- 取指定 trajectory。
+- 用 dataset observation 推論。
+- 拿 GT action 做 MSE/MAE。
+- 輸出 GT vs prediction 圖。
+
+ROS2 server 會：
+
+- 啟動時載入模型。
+- 等外部 client 送 observation。
+- 回傳 action chunk。
+- 不讀 dataset。
+- 不產生 GT 比較圖。
+
+## 目前已驗證狀態
+
+目前使用以下流程已能成功得到 action chunk：
+
+```bash
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=nvidia/GR00T-N1.6-3B \
+  -p embodiment_tag:=GR1 \
+  -p device:=cuda \
+  -p inference_mode:=pytorch
+```
+
+搭配：
+
+```bash
+python -m gr00t_policy_srv.test_groot_client \
+  --instruction "Pick up the object."
+```
+
+成功時會回傳：
+
+```text
+success: True
+message: inference success
+```
+
+並印出 `left_arm`、`right_arm`、`left_hand`、`right_hand`、`waist` 的 action chunk。
+

@@ -1,0 +1,23 @@
+# Query the currently loaded GR00T policy interface.
+bool include_details
+---
+bool success
+string message
+
+string model_path
+string embodiment_tag
+
+string[] video_keys
+int32 video_horizon
+
+string[] state_keys
+int32 state_horizon
+int32[] state_dims
+
+string[] language_keys
+int32 language_horizon
+
+string[] action_keys
+int32 action_horizon
+int32[] action_dims
+

@@ -1,0 +1,35 @@
+# One GR00T inference request.
+#
+# video_keys and video_images are paired by index. Repeat a video key to send
+# multiple frames for temporal video horizons. If only one image is provided for
+# a required key, the server repeats it across the configured video horizon.
+#
+# state_values is a flat concatenation. state_dims contains the number of float
+# values belonging to each state key, not necessarily the per-step dimension.
+#
+# The server maps this flat ROS message into GR00T's nested observation format:
+# observation["video"][key] -> uint8 array with shape (1, T, H, W, 3)
+# observation["state"][key] -> float32 array with shape (1, T, D)
+# observation["language"][language_key] -> [[instruction]]
+string instruction
+
+string[] video_keys
+sensor_msgs/Image[] video_images
+
+string[] state_keys
+float32[] state_values
+int32[] state_dims
+
+bool reset_episode
+
+---
+bool success
+string message
+
+# Flattened action chunk. For each action key, consume:
+# action_horizon * action_dims[i] values.
+string[] action_keys
+float32[] action_values
+int32[] action_dims
+uint32 action_horizon
+
