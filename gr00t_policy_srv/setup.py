@@ -22,7 +22,7 @@ setup(
         "console_scripts": [
             "groot_service_node = gr00t_policy_srv.groot_service_node:main",
             "test_groot_client = gr00t_policy_srv.test_groot_client:main",
+            "groot_dataset_eval_client = gr00t_policy_srv.groot_dataset_eval_client:main",
         ],
     },
 )
-

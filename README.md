@@ -2,7 +2,7 @@
 
 這個專案把 GR00T policy 包成 ROS2 service，讓外部機器人、模擬器或測試程式可以透過 ROS2 request 呼叫模型推論。
 
-專案定位是「對外推論 API」，不是 dataset evaluation script。它不會讀 `demo_data`、不會計算 GT vs prediction、也不會輸出比較圖；那些功能仍屬於 `~/Isaac-GR00T/scripts/deployment/standalone_inference_script.py`。
+專案主要定位是「對外推論 API」。另外也提供一支 dataset evaluation client，可以讀取 Isaac-GR00T 的 `demo_data`，透過 ROS2 service 做推論，並輸出 GT vs prediction 圖，用來驗證 ROS2 API 的資料打包與推論結果是否合理。
 
 ## 專案位置
 
@@ -28,9 +28,12 @@ ROS2-GR00T-Policy-Inference-Server
 │   │   └── gr00t_policy_srv
 │   └── gr00t_policy_srv
 │       ├── __init__.py
+│       ├── groot_dataset_eval_client.py
 │       ├── groot_runner.py
 │       ├── groot_service_node.py
 │       └── test_groot_client.py
+├── eval_outputs
+│   └── ...
 └── README.md
 ```
 
@@ -43,6 +46,8 @@ ROS2-GR00T-Policy-Inference-Server
 | `gr00t_policy_srv/groot_runner.py` | 載入 GR00T、整理 observation、呼叫 `policy.get_action()`、攤平 action chunk。 |
 | `gr00t_policy_srv/groot_service_node.py` | ROS2 service node，提供 `/groot_infer` 和 `/groot_get_spec`。 |
 | `gr00t_policy_srv/test_groot_client.py` | mock client，送隨機 RGB image 和 zero/指定 state 做 smoke test。 |
+| `gr00t_policy_srv/groot_dataset_eval_client.py` | dataset 驗證 client，讀 `demo_data`，走 ROS2 service 推論，輸出 GT vs prediction 圖。 |
+| `eval_outputs/` | dataset 驗證 client 預設輸出圖的位置，已加入 `.gitignore`。 |
 
 ## 執行架構
 
@@ -182,7 +187,7 @@ source install/setup.bash
 
 | 情況 | 是否需要 build |
 | --- | --- |
-| 修改 `groot_runner.py`、`groot_service_node.py`、`test_groot_client.py` | 建議 build，並重啟 server/client。 |
+| 修改 `groot_runner.py`、`groot_service_node.py`、`test_groot_client.py`、`groot_dataset_eval_client.py` | 建議 build，並重啟 server/client。 |
 | 修改 `.srv` 介面 | 一定要 build，並重新 source `install/setup.bash`。 |
 | 修改 `package.xml`、`setup.py`、`CMakeLists.txt` | 要 build。 |
 | 只換 `model_path`、`instruction`、`device`、`embodiment_tag` | 不需要 build，只要重啟 server 或 client。 |
@@ -207,6 +212,12 @@ python -m gr00t_policy_srv.groot_service_node --ros-args \
   -p inference_mode:=pytorch
 ```
 
+如果是為了和 standalone inference 圖做實驗比對，建議加上固定 seed：
+
+```bash
+  -p seed:=42
+```
+
 server 啟動成功後，會顯示目前模型的 video/state/action keys，例如 GR1 會看到類似：
 
 ```text
@@ -216,6 +227,36 @@ action_keys=['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
 ```
 
 第一次使用 Hugging Face model id，例如 `nvidia/GR00T-N1.6-3B`，可能會下載權重，因此啟動會比較久。
+
+### 一般使用與驗證實驗的啟動差異
+
+平常給 robot、simulator 或其他 client 串接時，用上面的基本 server 指令即可，不一定要加 `seed` 或 `compile_model`。
+
+如果是要和 `standalone_inference_script.py` 做圖形比對，建議使用較固定的實驗設定：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=nvidia/GR00T-N1.6-3B \
+  -p embodiment_tag:=GR1 \
+  -p device:=cuda \
+  -p inference_mode:=pytorch \
+  -p seed:=42 \
+  -p compile_model:=true
+```
+
+差異如下：
+
+| 參數 | 一般使用是否必填 | 說明 |
+| --- | --- | --- |
+| `seed:=42` | 否 | 固定 random seed，方便和 standalone 圖做實驗比對。 |
+| `compile_model:=true` | 否 | 啟用 `torch.compile`，更接近原本 standalone PyTorch inference；第一次推論會比較久。 |
 
 ## Terminal B：測試 Client
 
@@ -252,6 +293,75 @@ left_arm: shape=(16, 7)
 ```
 
 這表示 ROS2 service 和 GR00T 推論流程已經成功跑通。
+
+## Terminal B：使用 Dataset 驗證 ROS2 API
+
+`test_groot_client.py` 只會送隨機 image 和 zero state，適合確認 server 是否能被呼叫，但不能驗證結果是否和原本 standalone inference 對齊。
+
+若要驗證 ROS2 API 的資料打包、server observation 整理、action chunk 回傳是否正確，可以使用：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+python -m gr00t_policy_srv.groot_dataset_eval_client \
+  --gr00t-repo-path /home/robertlo/Isaac-GR00T \
+  --dataset-path /home/robertlo/Isaac-GR00T/demo_data/gr1.PickNPlace \
+  --embodiment-tag GR1 \
+  --traj-ids 0 \
+  --action-horizon 8
+```
+
+這支 client 會：
+
+- 先呼叫 `/groot_get_spec`，取得目前 server 載入模型需要的 video/state/action keys。
+- 讀取 `demo_data/gr1.PickNPlace` 的真實 trajectory。
+- 把 dataset 裡的 camera image、robot state、task prompt 打包成 `/groot_infer` request。
+- 透過目前啟動中的 GR00T ROS2 server 做推論。
+- 將 response 裡攤平的 action chunk 還原成 action array。
+- 跟 dataset 裡的 GT action 計算 MSE/MAE。
+- 輸出 GT vs prediction 圖。
+
+預設圖片會存在：
+
+```text
+~/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs/
+```
+
+檔名會依 trajectory id 自動產生。
+
+如果想改輸出位置，可以加：
+
+```bash
+--save-plot-dir /home/robertlo/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs
+```
+
+這個驗證流程對應原本 standalone 指令：
+
+```bash
+cd ~/Isaac-GR00T
+source .venv/bin/activate
+
+python scripts/deployment/standalone_inference_script.py \
+  --model-path nvidia/GR00T-N1.6-3B \
+  --dataset-path demo_data/gr1.PickNPlace \
+  --embodiment-tag GR1 \
+  --traj-ids 0 \
+  --inference-mode pytorch \
+  --action-horizon 8
+```
+
+如果兩邊使用相同 model、相同 dataset、相同 `embodiment_tag`、相同 `action_horizon`，且 seed 設定一致，兩張圖的趨勢應該要高度接近。這可以用來檢查 ROS2 API 是否把 observation 與 action chunk 處理正確。
+
+建議判讀方式：
+
+- 先確認兩張圖使用相同 trajectory、相同 action horizon。
+- 觀察 GT action、pred action、紅色 inference point 的曲線趨勢是否一致。
+- 不需要要求兩個 JPEG 檔案 binary/hash 完全相同，因為圖標題文字、JPEG 壓縮與渲染細節都可能造成像素差異。
+- 若曲線走勢與 inference point 對齊，即可用來支持 ROS2 推論 API 的 observation 打包、server 推論、action chunk 還原流程是正確的。
 
 ## 指定測試 State
 
@@ -428,7 +538,7 @@ actions_to_execute = action[:8]
 | `trt_engine_path` | 空字串 | TensorRT mode 時必填。 |
 | `compile_model` | `false` | PyTorch mode 下啟用 `torch.compile`；第一次推論會比較慢。 |
 | `strict` | `true` | 是否使用 GR00T policy validation。 |
-| `seed` | `-1` | 設為非負整數時會設定 random seed。 |
+| `seed` | `-1` | 設為非負整數時會設定 random seed，並開啟較 deterministic 的 PyTorch 設定，方便實驗比對。 |
 | `gr00t_repo_path` | 空字串 | 當 Python 找不到 `gr00t` package 時，用來指定 Isaac-GR00T repo 路徑。 |
 
 ## TensorRT 模式
@@ -493,9 +603,17 @@ ros2 service call /groot_get_spec gr00t_policy_interfaces/srv/GrootGetSpec \
 
 `test_groot_client.py` 是 smoke test，送的是隨機 image 和 zero state，不代表真實任務行為。要得到有意義的 action，需要由真實 robot 或 simulator 送入正確 camera frame、robot state 和 language instruction。
 
-### 沒有輸出 GT vs prediction 圖
+### `test_groot_client.py` 沒有輸出 GT vs prediction 圖
 
-這是正常的。ROS2 server 版不讀 dataset，也沒有 ground truth action。若要 GT vs prediction 圖，請跑原本 standalone script，或另外新增 dataset evaluation client。
+這是正常的。`test_groot_client.py` 是 smoke test，不讀 dataset，也沒有 ground truth action。若要 GT vs prediction 圖，請使用：
+
+```bash
+python -m gr00t_policy_srv.groot_dataset_eval_client \
+  --dataset-path /home/robertlo/Isaac-GR00T/demo_data/gr1.PickNPlace \
+  --embodiment-tag GR1 \
+  --traj-ids 0 \
+  --action-horizon 8
+```
 
 ## 與 standalone inference 的差異
 
@@ -527,9 +645,24 @@ ROS2 server 會：
 - 不讀 dataset。
 - 不產生 GT 比較圖。
 
+`groot_dataset_eval_client.py` 則是專門為了驗證 ROS2 API 新增的測試 client。它會讀 dataset，但模型推論仍然透過 ROS2 server 完成：
+
+```text
+dataset image/state/instruction
+→ /groot_infer request
+→ groot_service_node
+→ policy.get_action()
+→ action chunk response
+→ GT vs prediction plot
+```
+
+因此它可以用來比對「原本 standalone 直接呼叫 policy」和「現在透過 ROS2 service 呼叫 policy」的結果是否一致。
+
 ## 目前已驗證狀態
 
-目前使用以下流程已能成功得到 action chunk：
+目前已完成兩層驗證。
+
+第一層是 smoke test：確認 ROS2 service 能正常啟動、收到 request，並回傳 action chunk。
 
 ```bash
 python -m gr00t_policy_srv.groot_service_node --ros-args \
@@ -556,3 +689,12 @@ message: inference success
 
 並印出 `left_arm`、`right_arm`、`left_hand`、`right_hand`、`waist` 的 action chunk。
 
+第二層是 dataset evaluation：使用真實 `demo_data/gr1.PickNPlace` observation 走 ROS2 API，輸出 GT vs prediction 圖，再和原本 standalone inference 產生的圖做比較。
+
+比對作法：
+
+- 使用相同 model、相同 dataset、相同 `embodiment_tag`、相同 `traj_id`、相同 `action_horizon`。
+- 先跑 `groot_dataset_eval_client.py` 取得 ROS2 API 的 GT vs prediction 圖。
+- 再跑 `standalone_inference_script.py` 取得原本流程的 GT vs prediction 圖。
+- 比對兩張圖的 GT action、pred action、紅色 inference point 是否對齊。
+- 圖檔不需要 hash 完全相同；只要曲線走勢與 inference point 一致，就可以用來驗證 ROS2 推論 API 的 observation 打包、server 推論、action chunk 還原流程。
