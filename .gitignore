@@ -6,3 +6,5 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 eval_outputs/
+
+gr00t_policy_srv/gr00t_policy_srv/使用方式.txt
