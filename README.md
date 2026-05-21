@@ -527,6 +527,59 @@ client 可以自行決定要執行前幾步，例如只取前 8 步：
 actions_to_execute = action[:8]
 ```
 
+### Franka 自訂資料的 Action 範例
+
+如果 server 載入的是以 `demo_data/franka_stack_debug_5` 訓練出的 Franka checkpoint，並且使用 `NEW_EMBODIMENT`，action key 會依 Franka modality config 變成：
+
+```text
+action_keys = ["ik_delta", "gripper_cmd"]
+```
+
+模型推論後，`policy.get_action()` 會得到類似以下語意的 action chunk：
+
+```text
+ik_delta:    shape=(16, 6)
+gripper_cmd: shape=(16, 1)
+```
+
+其中：
+
+```text
+ik_delta:
+  模型一次預測未來 16 個 timestep。
+  每個 timestep 有 6 個值：
+  x, y, z, rx, ry, rz
+  代表末端位姿 / IK 控制量的變化或命令。
+
+gripper_cmd:
+  模型一次預測未來 16 個 timestep。
+  每個 timestep 有 1 個 gripper 值。
+```
+
+這裡的 `16` 是 Franka action config / checkpoint 決定的模型輸出 action chunk 長度，不是每次啟動 server 時任意改變的參數。client 可以調整的是「實際拿前幾個 timestep 去用」：
+
+```text
+模型輸出 16 步
+client 實際執行前 8 步
+下一次再重新送 observation 給 server 推論
+```
+
+例如：
+
+```python
+ik_delta_to_execute = ik_delta[:8]
+gripper_cmd_to_execute = gripper_cmd[:8]
+```
+
+在 ROS2 service response 裡，這些 action 會先被攤平成 `action_values` 傳輸；client 端可依 `action_keys`、`action_dims`、`action_horizon` 還原回：
+
+```text
+ik_delta:    (16, 6)
+gripper_cmd: (16, 1)
+```
+
+`gripper_cmd` 的實際控制語意要依資料集定義與 robot controller 決定。若控制端需要二值開合，可以在 client 端依需求做 threshold，例如大於 0 視為 open，小於等於 0 視為 close。
+
 ## Server 參數
 
 | ROS 參數 | 預設值 | 說明 |
