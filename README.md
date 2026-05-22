@@ -71,7 +71,7 @@ observation["language"][key]  # [[instruction]]
 action, info = policy.get_action(observation)
 ```
 
-response 會把 action chunk 攤平成：
+`policy.get_action()` 回傳的是 GR00T policy 的 action dict，例如每個 action key 對應一個 numpy array。ROS2 service 不會直接回傳 Python dict / numpy array，而是會把 action chunk 攤平成 `.srv` 可以傳輸的欄位：
 
 ```text
 action_keys
@@ -80,11 +80,13 @@ action_dims
 action_horizon
 ```
 
-對每個 `action_keys[i]`，從 `action_values` 取出 `action_horizon * action_dims[i]` 個數值，reshape 成：
+因此真正的 `/groot_infer` response 是 flattened 傳輸格式。client 端若要使用具名 action array，需要對每個 `action_keys[i]` 從 `action_values` 取出 `action_horizon * action_dims[i]` 個數值，reshape 成：
 
 ```python
 (action_horizon, action_dims[i])
 ```
+
+`test_groot_client.py` 和 `groot_dataset_eval_client.py` 都有示範這個還原流程。未來 robot / simulator client 也需要做同樣的還原，再取需要的 timestep 去控制系統。
 
 ## 環境需求
 
@@ -470,7 +472,7 @@ response：
 | `success` | `bool` | 推論是否成功。 |
 | `message` | `string` | 狀態訊息或錯誤原因。 |
 | `action_keys` | `string[]` | action key 清單。 |
-| `action_values` | `float32[]` | 攤平後的 action chunk。 |
+| `action_values` | `float32[]` | 所有 action key 的 action chunk 依序攤平後串接成的一串 float。 |
 | `action_dims` | `int32[]` | 每個 action key 的 dimension。 |
 | `action_horizon` | `uint32` | action chunk 的 temporal horizon。 |
 
@@ -515,17 +517,46 @@ runner 會依模型的 `state_horizon` reshape 成：
 
 ### Action
 
-response 的 action 是 chunk，不一定只是一個 timestep。以目前 GR1 權重為例：
+`/groot_infer` response 的原始 action 是 flattened 格式，不是直接回傳 numpy array dict。以目前 GR1 權重為例：
 
 ```text
 action_horizon = 16
 ```
 
-client 可以自行決定要執行前幾步，例如只取前 8 步：
+service response 會包含：
+
+```text
+action_keys
+action_values
+action_dims
+action_horizon
+```
+
+client 端需要依這些欄位還原 action chunk：
 
 ```python
-actions_to_execute = action[:8]
+import numpy as np
+
+values = np.asarray(result.action_values, dtype=np.float32)
+actions = {}
+offset = 0
+
+for key, dim in zip(result.action_keys, result.action_dims):
+    count = int(result.action_horizon) * int(dim)
+    actions[key] = values[offset : offset + count].reshape(
+        int(result.action_horizon),
+        int(dim),
+    )
+    offset += count
 ```
+
+還原後，client 可以自行決定要執行前幾步，例如只取前 8 步：
+
+```python
+actions_to_execute = actions[key][:8]
+```
+
+也就是說，service 的輸出是 ROS2 傳輸用的 flattened float array；`ik_delta: (16, 6)`、`left_arm: (16, 7)` 這類形式是 client 還原後的語義格式。
 
 ### Franka 自訂資料的 Action 範例
 
@@ -535,7 +566,16 @@ actions_to_execute = action[:8]
 action_keys = ["ik_delta", "gripper_cmd"]
 ```
 
-模型推論後，`policy.get_action()` 會得到類似以下語意的 action chunk：
+真正的 ROS2 service response 會是：
+
+```text
+action_keys = ["ik_delta", "gripper_cmd"]
+action_horizon = 16
+action_dims = [6, 1]
+action_values = 一串 float32 array
+```
+
+這串 response 的語義等價於以下 action chunk；client 端還原後會得到：
 
 ```text
 ik_delta:    shape=(16, 6)
@@ -577,6 +617,17 @@ gripper_cmd_to_execute = gripper_cmd[:8]
 ik_delta:    (16, 6)
 gripper_cmd: (16, 1)
 ```
+
+換句話說，service 本身不會直接回傳：
+
+```python
+{
+    "ik_delta": np.ndarray(shape=(16, 6)),
+    "gripper_cmd": np.ndarray(shape=(16, 1)),
+}
+```
+
+這個 dict / array 形式是 client 端依 flattened response 還原後得到的使用形式。
 
 `gripper_cmd` 的實際控制語意要依資料集定義與 robot controller 決定。若控制端需要二值開合，可以在 client 端依需求做 threshold，例如大於 0 視為 open，小於等於 0 視為 close。
 
@@ -666,6 +717,24 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
   --embodiment-tag GR1 \
   --traj-ids 0 \
   --action-horizon 8
+```
+
+### 為什麼 service response 不是 `ik_delta: (16, 6)`？
+
+這是正常的。ROS2 `.srv` 不適合直接傳 Python dict 或 numpy array，因此 `/groot_infer` 會回傳 flattened 傳輸格式：
+
+```text
+action_keys
+action_values
+action_dims
+action_horizon
+```
+
+`test_groot_client.py`、`groot_dataset_eval_client.py` 和未來的 robot / simulator client 需要把這些欄位還原成具名 action chunk，例如：
+
+```text
+ik_delta:    (16, 6)
+gripper_cmd: (16, 1)
 ```
 
 ## 與 standalone inference 的差異
