@@ -155,6 +155,7 @@ class GrootPolicyRunner:
         strict: bool = True,
         seed: int | None = None,
         gr00t_repo_path: str | None = None,
+        action_horizon: int | None = None,
     ):
         if seed is not None:
             set_seed(seed)
@@ -206,6 +207,20 @@ class GrootPolicyRunner:
             torch.backends.cudnn.benchmark = True
 
         self.modality_configs = self.policy.get_modality_config()
+        self.response_action_horizon = self._resolve_response_action_horizon(action_horizon)
+
+    def _resolve_response_action_horizon(self, action_horizon: int | None) -> int | None:
+        if action_horizon is None or int(action_horizon) <= 0:
+            return None
+
+        requested_horizon = int(action_horizon)
+        policy_horizon = self._horizon("action")
+        if requested_horizon > policy_horizon:
+            raise ValueError(
+                f"action_horizon must be <= policy action horizon {policy_horizon}, "
+                f"got {requested_horizon}"
+            )
+        return requested_horizon
 
     @staticmethod
     def _resolve_embodiment_tag(enum_cls, value: str):
@@ -248,6 +263,11 @@ class GrootPolicyRunner:
     def _horizon(self, modality: str) -> int:
         return len(self.modality_configs[modality].delta_indices)
 
+    def _response_horizon(self, modality: str) -> int:
+        if modality == "action" and self.response_action_horizon is not None:
+            return self.response_action_horizon
+        return self._horizon(modality)
+
     def _dimension_for(self, modality: str, key: str) -> int:
         processor = getattr(self.policy, "processor", None)
         state_action_processor = getattr(processor, "state_action_processor", None)
@@ -275,7 +295,7 @@ class GrootPolicyRunner:
             "language_keys": list(self.modality_configs["language"].modality_keys),
             "language_horizon": self._horizon("language"),
             "action_keys": list(self.modality_configs["action"].modality_keys),
-            "action_horizon": self._horizon("action"),
+            "action_horizon": self._response_horizon("action"),
             "action_dims": [
                 self._dimension_for("action", key)
                 for key in self.modality_configs["action"].modality_keys
@@ -398,6 +418,14 @@ class GrootPolicyRunner:
                 arr = arr.reshape(1, -1)
             elif arr.ndim != 2:
                 raise ValueError(f"Action key '{key}' must have shape (B,T,D), (T,D), or (D,), got {arr.shape}")
+
+            if self.response_action_horizon is not None:
+                if arr.shape[0] < self.response_action_horizon:
+                    raise ValueError(
+                        f"Action key '{key}' returned horizon {arr.shape[0]}, "
+                        f"cannot trim to {self.response_action_horizon}"
+                    )
+                arr = arr[: self.response_action_horizon]
 
             if horizon is None:
                 horizon = int(arr.shape[0])

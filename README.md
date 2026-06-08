@@ -596,15 +596,15 @@ gripper_cmd:
   每個 timestep 有 1 個 gripper 值。
 ```
 
-這裡的 `16` 是 Franka action config / checkpoint 決定的模型輸出 action chunk 長度，不是每次啟動 server 時任意改變的參數。client 可以調整的是「實際拿前幾個 timestep 去用」：
+這裡的 `16` 是 Franka action config / checkpoint 決定的 policy 原始 action chunk 長度。預設情況下 server 會完整回傳這個原始長度；如果啟動 server 時設定 `action_horizon` 參數，server 會只回傳前 N 個 timestep，等同於把 client 端切前 N 步的動作移到 server 端。
 
 ```text
-模型輸出 16 步
-client 實際執行前 8 步
+policy 輸出 16 步
+server action_horizon:=8 時只回傳前 8 步
 下一次再重新送 observation 給 server 推論
 ```
 
-例如：
+如果不設定 server 參數，也可以維持由 client 端自行裁切：
 
 ```python
 ik_delta_to_execute = ik_delta[:8]
@@ -644,6 +644,60 @@ gripper_cmd: (16, 1)
 | `strict` | `true` | 是否使用 GR00T policy validation。 |
 | `seed` | `-1` | 設為非負整數時會設定 random seed，並開啟較 deterministic 的 PyTorch 設定，方便實驗比對。 |
 | `gr00t_repo_path` | 空字串 | 當 Python 找不到 `gr00t` package 時，用來指定 Isaac-GR00T repo 路徑。 |
+| `action_horizon` | `0` | server 實際回傳的 action chunk horizon。`0` 表示不裁切，維持 policy 原始輸出；正整數表示只回傳前 N 步，且 N 不能大於 policy 原始 action horizon。 |
+
+### 不調整 action horizon 的啟動方式
+
+不帶 `action_horizon` 參數時，server 會維持原本行為，完整回傳 checkpoint / modality config 決定的 action chunk 長度，例如 Franka checkpoint 常見是 16 步：
+
+```bash
+conda deactivate
+source ~/Isaac-GR00T/.venv/bin/activate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=0 \
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=/home/robertlo/Isaac-GR00T/outputs/groot_franka_stack_plusto2k_no_diffusion/checkpoint-5000 \
+  -p embodiment_tag:=NEW_EMBODIMENT \
+  -p device:=cuda:0 \
+  -p inference_mode:=pytorch \
+  -p seed:=42
+```
+
+也可以明確指定 `-p action_horizon:=0`，效果相同：
+
+```bash
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=0 \
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=/home/robertlo/Isaac-GR00T/outputs/groot_franka_stack_plusto2k_no_diffusion/checkpoint-5000 \
+  -p embodiment_tag:=NEW_EMBODIMENT \
+  -p device:=cuda:0 \
+  -p inference_mode:=pytorch \
+  -p seed:=42 \
+  -p action_horizon:=0
+```
+
+### 只回傳前 N 步的啟動方式
+
+例如只想讓 server 每次 response 回傳前 4 步：
+
+```bash
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=0 \
+python -m gr00t_policy_srv.groot_service_node --ros-args \
+  -p gr00t_repo_path:=/home/robertlo/Isaac-GR00T \
+  -p model_path:=/home/robertlo/Isaac-GR00T/outputs/groot_franka_stack_plusto2k_no_diffusion/checkpoint-5000 \
+  -p embodiment_tag:=NEW_EMBODIMENT \
+  -p device:=cuda:0 \
+  -p inference_mode:=pytorch \
+  -p seed:=42 \
+  -p action_horizon:=4
+```
+
+此時 `/groot_get_spec` 的 `action_horizon` 會回報 4，`/groot_infer` 的 response 也只會包含每個 action key 的前 4 個 timestep。
 
 ## TensorRT 模式
 

@@ -21,6 +21,7 @@ class GrootServiceNode(Node):
         self.declare_parameter("strict", True)
         self.declare_parameter("seed", -1)
         self.declare_parameter("gr00t_repo_path", "")
+        self.declare_parameter("action_horizon", 0)
 
         self.runner = self._load_runner_from_parameters()
 
@@ -33,7 +34,8 @@ class GrootServiceNode(Node):
             f"embodiment={spec['embodiment_tag']}, "
             f"video_keys={spec['video_keys']}, "
             f"state_keys={spec['state_keys']}, "
-            f"action_keys={spec['action_keys']}"
+            f"action_keys={spec['action_keys']}, "
+            f"action_horizon={spec['action_horizon']}"
         )
 
     def _load_runner_from_parameters(self) -> GrootPolicyRunner:
@@ -57,6 +59,7 @@ class GrootServiceNode(Node):
             strict=bool(self.get_parameter("strict").value),
             seed=seed,
             gr00t_repo_path=gr00t_repo_path or None,
+            action_horizon=int(self.get_parameter("action_horizon").value),
         )
 
     def _request_to_video_pool(self, request: GrootInfer.Request) -> dict[str, list[np.ndarray]]:
