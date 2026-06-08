@@ -135,7 +135,10 @@ class GrootServiceNode(Node):
                 state_pool=state_pool,
                 instruction=str(request.instruction),
             )
-            action_keys, action_values, action_dims, action_horizon = self.runner.flatten_action(action)
+            action_keys, action_values, action_dims, action_horizon = self.runner.flatten_action(
+                action,
+                action_horizon=int(getattr(request, "action_horizon", 0)),
+            )
 
             response.success = True
             response.message = "inference success"

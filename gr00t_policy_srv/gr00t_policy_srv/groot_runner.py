@@ -222,6 +222,12 @@ class GrootPolicyRunner:
             )
         return requested_horizon
 
+    def _effective_response_action_horizon(self, action_horizon: int | None = None) -> int | None:
+        request_horizon = self._resolve_response_action_horizon(action_horizon)
+        if request_horizon is not None:
+            return request_horizon
+        return self.response_action_horizon
+
     @staticmethod
     def _resolve_embodiment_tag(enum_cls, value: str):
         if value in enum_cls.__members__:
@@ -401,7 +407,9 @@ class GrootPolicyRunner:
         observation = self.build_observation(video_pool, state_pool, instruction)
         return self.policy.get_action(observation)
 
-    def flatten_action(self, action: dict[str, Any]) -> tuple[list[str], list[float], list[int], int]:
+    def flatten_action(
+        self, action: dict[str, Any], action_horizon: int | None = None
+    ) -> tuple[list[str], list[float], list[int], int]:
         keys = [key for key in self.modality_configs["action"].modality_keys if key in action]
         if not keys:
             keys = list(action.keys())
@@ -409,6 +417,7 @@ class GrootPolicyRunner:
         flat_values: list[float] = []
         dims: list[int] = []
         horizon: int | None = None
+        response_action_horizon = self._effective_response_action_horizon(action_horizon)
 
         for key in keys:
             arr = np.asarray(action[key], dtype=np.float32)
@@ -419,13 +428,13 @@ class GrootPolicyRunner:
             elif arr.ndim != 2:
                 raise ValueError(f"Action key '{key}' must have shape (B,T,D), (T,D), or (D,), got {arr.shape}")
 
-            if self.response_action_horizon is not None:
-                if arr.shape[0] < self.response_action_horizon:
+            if response_action_horizon is not None:
+                if arr.shape[0] < response_action_horizon:
                     raise ValueError(
                         f"Action key '{key}' returned horizon {arr.shape[0]}, "
-                        f"cannot trim to {self.response_action_horizon}"
+                        f"cannot trim to {response_action_horizon}"
                     )
-                arr = arr[: self.response_action_horizon]
+                arr = arr[:response_action_horizon]
 
             if horizon is None:
                 horizon = int(arr.shape[0])

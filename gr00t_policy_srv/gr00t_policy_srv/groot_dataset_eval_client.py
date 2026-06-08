@@ -71,10 +71,12 @@ class GrootDatasetEvalClient(Node):
         video_keys: list[str],
         state_keys: list[str],
         reset_episode: bool,
+        action_horizon: int,
     ) -> GrootInfer.Request:
         req = GrootInfer.Request()
         req.instruction = str(data_point.text)
         req.reset_episode = bool(reset_episode)
+        req.action_horizon = max(int(action_horizon), 0)
 
         for key in video_keys:
             if key not in data_point.images:
@@ -354,6 +356,7 @@ def run_single_trajectory(
             video_keys=video_keys,
             state_keys=state_keys,
             reset_episode=reset_episode_first and request_index == 0,
+            action_horizon=action_horizon,
         )
         result = client.infer(request)
         action_by_key = unflatten_action_response(result)

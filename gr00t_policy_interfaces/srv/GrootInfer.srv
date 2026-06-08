@@ -22,6 +22,11 @@ int32[] state_dims
 
 bool reset_episode
 
+# Requested action horizon for this inference response.
+# 0 means use the server action_horizon parameter. If the server parameter is
+# also 0, the server returns the policy's original action horizon.
+uint32 action_horizon
+
 ---
 bool success
 string message
@@ -32,4 +37,3 @@ string[] action_keys
 float32[] action_values
 int32[] action_dims
 uint32 action_horizon
-

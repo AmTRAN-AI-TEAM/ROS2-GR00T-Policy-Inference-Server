@@ -49,6 +49,7 @@ class GrootTestClient(Node):
         req = GrootInfer.Request()
         req.instruction = args.instruction
         req.reset_episode = args.reset_episode
+        req.action_horizon = max(int(args.action_horizon), 0)
 
         for key in spec.video_keys:
             image = np.random.randint(
@@ -125,6 +126,12 @@ def parse_args():
     parser.add_argument("--timeout-sec", type=float, default=120.0)
     parser.add_argument("--reset-episode", action="store_true")
     parser.add_argument(
+        "--action-horizon",
+        type=int,
+        default=0,
+        help="Requested action horizon for this inference. 0 uses the server default.",
+    )
+    parser.add_argument(
         "--state",
         action="append",
         default=[],
@@ -153,4 +160,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

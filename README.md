@@ -273,6 +273,14 @@ python -m gr00t_policy_srv.test_groot_client \
   --instruction "Pick up the object."
 ```
 
+若要由 client 在單次 `/groot_infer` request 指定這次 response 只回傳前 N 步，可以加上 `--action-horizon`：
+
+```bash
+python -m gr00t_policy_srv.test_groot_client \
+  --instruction "Pick up the object." \
+  --action-horizon 4
+```
+
 mock client 會先呼叫 `/groot_get_spec`，再依照回傳 spec 建立一筆測試 request：
 
 - image：隨機 RGB image
@@ -320,6 +328,7 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
 這支 client 會：
 
 - 先呼叫 `/groot_get_spec`，取得目前 server 載入模型需要的 video/state/action keys。
+- 把 `--action-horizon` 寫進每次 `/groot_infer` request，要求 server 只回傳該步數的 action chunk。
 - 讀取 `demo_data/gr1.PickNPlace` 的真實 trajectory。
 - 把 dataset 裡的 camera image、robot state、task prompt 打包成 `/groot_infer` request。
 - 透過目前啟動中的 GR00T ROS2 server 做推論。
@@ -464,6 +473,7 @@ request：
 | `state_values` | `float32[]` | 所有 state array 攤平後串接的數值。 |
 | `state_dims` | `int32[]` | 每個 state key 在 `state_values` 中佔用多少個 float。 |
 | `reset_episode` | `bool` | 若為 true，該次推論前會呼叫 `policy.reset({})`。 |
+| `action_horizon` | `uint32` | 這次 request 希望 server 回傳的 action chunk 步數。`0` 表示使用 server 參數 `action_horizon`；若 server 參數也是 `0`，則回傳 policy 原始 horizon。 |
 
 response：
 
@@ -644,7 +654,18 @@ gripper_cmd: (16, 1)
 | `strict` | `true` | 是否使用 GR00T policy validation。 |
 | `seed` | `-1` | 設為非負整數時會設定 random seed，並開啟較 deterministic 的 PyTorch 設定，方便實驗比對。 |
 | `gr00t_repo_path` | 空字串 | 當 Python 找不到 `gr00t` package 時，用來指定 Isaac-GR00T repo 路徑。 |
-| `action_horizon` | `0` | server 實際回傳的 action chunk horizon。`0` 表示不裁切，維持 policy 原始輸出；正整數表示只回傳前 N 步，且 N 不能大於 policy 原始 action horizon。 |
+| `action_horizon` | `0` | server 預設回傳的 action chunk horizon。`0` 表示不裁切，維持 policy 原始輸出；正整數表示預設只回傳前 N 步，且 N 不能大於 policy 原始 action horizon。client request 若指定 `action_horizon > 0`，會覆蓋這個 server 預設值。 |
+
+`/groot_infer` 每次 request 和 server 參數的優先順序如下：
+
+```text
+request.action_horizon > 0
+  使用 request 指定的步數
+否則如果 server -p action_horizon > 0
+  使用 server 啟動時指定的預設步數
+否則
+  回傳 policy / checkpoint 原始 action horizon
+```
 
 ### 不調整 action horizon 的啟動方式
 
@@ -681,9 +702,9 @@ python -m gr00t_policy_srv.groot_service_node --ros-args \
   -p action_horizon:=0
 ```
 
-### 只回傳前 N 步的啟動方式
+### 設定 server 預設只回傳前 N 步的啟動方式
 
-例如只想讓 server 每次 response 回傳前 4 步：
+例如想讓 server 在 client request 沒有指定 `action_horizon` 時，預設每次 response 回傳前 4 步：
 
 ```bash
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True CUDA_VISIBLE_DEVICES=0 \
@@ -698,6 +719,37 @@ python -m gr00t_policy_srv.groot_service_node --ros-args \
 ```
 
 此時 `/groot_get_spec` 的 `action_horizon` 會回報 4，`/groot_infer` 的 response 也只會包含每個 action key 的前 4 個 timestep。
+
+### 由 client request 指定單次 action horizon
+
+server 可以不設定 `-p action_horizon`，由 client 在每次 request 內指定：
+
+```bash
+python -m gr00t_policy_srv.test_groot_client \
+  --instruction "Pick up the object." \
+  --action-horizon 4
+```
+
+dataset eval client 的 `--action-horizon` 也會寫進 `/groot_infer` request：
+
+```bash
+python -m gr00t_policy_srv.groot_dataset_eval_client \
+  --gr00t-repo-path /home/robertlo/Isaac-GR00T \
+  --dataset-path /home/robertlo/Isaac-GR00T/demo_data/gr1.PickNPlace \
+  --embodiment-tag GR1 \
+  --traj-ids 0 \
+  --action-horizon 4
+```
+
+修改 `GrootInfer.srv` 後，server 和 client 都必須重新 build 並重新 source workspace：
+
+```bash
+conda deactivate
+cd ~/ros2_ws
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install --packages-up-to gr00t_policy_srv --cmake-clean-cache
+source install/setup.bash
+```
 
 ## TensorRT 模式
 
