@@ -308,6 +308,14 @@ class GrootPolicyRunner:
             ],
         }
 
+    def get_response_action_modes(self, action_keys: list[str]) -> list[str]:
+        """Return execution semantics for action values in the ROS2 response.
+
+        Gr00tPolicy.get_action decodes model predictions before this runner flattens
+        them, so the response values are physical target values for the controller.
+        """
+        return ["ABSOLUTE" for _key in action_keys]
+
     def reset(self) -> dict[str, Any]:
         return self.policy.reset({})
 

@@ -34,6 +34,11 @@ string message
 # Flattened action chunk. For each action key, consume:
 # action_horizon * action_dims[i] values.
 string[] action_keys
+# Execution semantics for each action key. action_modes[i] describes how the
+# values belonging to action_keys[i] should be used by the robot controller.
+# Current GR00T policy responses are decoded target values, so this is usually
+# ABSOLUTE.
+string[] action_modes
 float32[] action_values
 int32[] action_dims
 uint32 action_horizon

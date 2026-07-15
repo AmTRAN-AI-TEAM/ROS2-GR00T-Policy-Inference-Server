@@ -106,11 +106,13 @@ def print_action(result) -> None:
         return
 
     values = np.asarray(result.action_values, dtype=np.float32)
+    action_modes = list(getattr(result, "action_modes", []))
     offset = 0
-    for key, dim in zip(result.action_keys, result.action_dims):
+    for index, (key, dim) in enumerate(zip(result.action_keys, result.action_dims)):
+        mode = action_modes[index] if index < len(action_modes) else "UNKNOWN"
         count = int(result.action_horizon) * int(dim)
         action = values[offset : offset + count].reshape(int(result.action_horizon), int(dim))
-        print(f"{key}: shape={action.shape}")
+        print(f"{key}: mode={mode}, shape={action.shape}")
         print(action)
         offset += count
 

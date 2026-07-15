@@ -143,6 +143,7 @@ class GrootServiceNode(Node):
             response.success = True
             response.message = "inference success"
             response.action_keys = action_keys
+            response.action_modes = self.runner.get_response_action_modes(action_keys)
             response.action_values = action_values
             response.action_dims = action_dims
             response.action_horizon = action_horizon
@@ -153,6 +154,7 @@ class GrootServiceNode(Node):
             response.success = False
             response.message = msg
             response.action_keys = []
+            response.action_modes = []
             response.action_values = []
             response.action_dims = []
             response.action_horizon = 0

@@ -75,6 +75,7 @@ action, info = policy.get_action(observation)
 
 ```text
 action_keys
+action_modes
 action_values
 action_dims
 action_horizon
@@ -482,6 +483,7 @@ response：
 | `success` | `bool` | 推論是否成功。 |
 | `message` | `string` | 狀態訊息或錯誤原因。 |
 | `action_keys` | `string[]` | action key 清單。 |
+| `action_modes` | `string[]` | 與 `action_keys` 對齊，描述每個 action chunk 要用 `ABSOLUTE` 或 `RELATIVE` 語義執行。現行 server 回傳的是 GR00T decode 後的 controller target，因此通常是 `ABSOLUTE`。 |
 | `action_values` | `float32[]` | 所有 action key 的 action chunk 依序攤平後串接成的一串 float。 |
 | `action_dims` | `int32[]` | 每個 action key 的 dimension。 |
 | `action_horizon` | `uint32` | action chunk 的 temporal horizon。 |
@@ -537,10 +539,13 @@ service response 會包含：
 
 ```text
 action_keys
+action_modes
 action_values
 action_dims
 action_horizon
 ```
+
+`action_modes[i]` 對應 `action_keys[i]`，用來告訴 controller 該段 action values 是 `ABSOLUTE` target 還是 `RELATIVE` delta。現行 server 在 `policy.get_action()` 後回傳 decode 完的 target 值，因此預設是 `ABSOLUTE`。
 
 client 端需要依這些欄位還原 action chunk：
 
@@ -551,12 +556,13 @@ values = np.asarray(result.action_values, dtype=np.float32)
 actions = {}
 offset = 0
 
-for key, dim in zip(result.action_keys, result.action_dims):
+for key, mode, dim in zip(result.action_keys, result.action_modes, result.action_dims):
     count = int(result.action_horizon) * int(dim)
     actions[key] = values[offset : offset + count].reshape(
         int(result.action_horizon),
         int(dim),
     )
+    print(key, mode, actions[key].shape)
     offset += count
 ```
 
@@ -831,6 +837,7 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
 
 ```text
 action_keys
+action_modes
 action_values
 action_dims
 action_horizon
