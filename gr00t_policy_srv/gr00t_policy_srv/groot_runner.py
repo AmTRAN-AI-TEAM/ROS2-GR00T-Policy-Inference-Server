@@ -309,12 +309,24 @@ class GrootPolicyRunner:
         }
 
     def get_response_action_modes(self, action_keys: list[str]) -> list[str]:
-        """Return execution semantics for action values in the ROS2 response.
+        """Return each action key's declared representation from the checkpoint config.
 
-        Gr00tPolicy.get_action decodes model predictions before this runner flattens
-        them, so the response values are physical target values for the controller.
+        This is modality_configs["action"].action_configs[i].rep (RELATIVE/DELTA/ABSOLUTE)
+        as authored in the embodiment config, not the post-decode physical semantics: when
+        the checkpoint's state_action_processor has use_relative_action=True, decode_action
+        converts RELATIVE-rep values back to absolute physical targets before this runner
+        ever sees them, so a "RELATIVE" entry here does not mean the returned action_values
+        are deltas.
         """
-        return ["ABSOLUTE" for _key in action_keys]
+        action_config = self.modality_configs["action"]
+        action_configs = action_config.action_configs
+        if action_configs is None:
+            return ["ABSOLUTE" for _key in action_keys]
+        mode_by_key = {
+            key: cfg.rep.value.upper()
+            for key, cfg in zip(action_config.modality_keys, action_configs)
+        }
+        return [mode_by_key.get(key, "ABSOLUTE") for key in action_keys]
 
     def reset(self) -> dict[str, Any]:
         return self.policy.reset({})

@@ -34,10 +34,12 @@ string message
 # Flattened action chunk. For each action key, consume:
 # action_horizon * action_dims[i] values.
 string[] action_keys
-# Execution semantics for each action key. action_modes[i] describes how the
-# values belonging to action_keys[i] should be used by the robot controller.
-# Current GR00T policy responses are decoded target values, so this is usually
-# ABSOLUTE.
+# Declared action representation for each action key, as authored in the
+# checkpoint's embodiment config (RELATIVE, DELTA, or ABSOLUTE). This reflects
+# the checkpoint's config, not necessarily the physical semantics of
+# action_values: if the checkpoint decodes RELATIVE actions back to absolute
+# targets before responding (use_relative_action=True), a "RELATIVE" entry
+# here does not mean action_values are deltas.
 string[] action_modes
 float32[] action_values
 int32[] action_dims
