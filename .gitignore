@@ -7,4 +7,8 @@ __pycache__/
 .pytest_cache/
 eval_outputs/
 
+# Local IDE settings and copied scratch files
+.vscode/
+**/* copy.*
+
 gr00t_policy_srv/gr00t_policy_srv/使用方式.txt
