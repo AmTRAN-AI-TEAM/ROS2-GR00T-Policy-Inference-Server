@@ -7,7 +7,7 @@
 ## 專案位置
 
 ```text
-~/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server
+/home/robertlo/projects/inference_ws/src/ROS2-GR00T-Policy-Inference-Server
 ```
 
 ## 專案結構
@@ -107,7 +107,7 @@ action_horizon
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
 source /opt/ros/humble/setup.bash
-source ~/ros2_ws/install/setup.bash
+source /home/robertlo/projects/inference_ws/install/setup.bash
 ```
 
 不建議直接用：
@@ -165,7 +165,7 @@ pip install -e .
 
 ```bash
 conda deactivate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 
 colcon build --symlink-install --packages-up-to gr00t_policy_srv
@@ -177,7 +177,7 @@ source install/setup.bash
 
 ```bash
 conda deactivate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 
 colcon build --symlink-install --packages-up-to gr00t_policy_srv \
@@ -203,7 +203,7 @@ source install/setup.bash
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -240,7 +240,7 @@ action_keys=['left_arm', 'right_arm', 'left_hand', 'right_hand', 'waist']
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -266,7 +266,7 @@ python -m gr00t_policy_srv.groot_service_node --ros-args \
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -314,7 +314,7 @@ left_arm: shape=(16, 7)
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -340,7 +340,7 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
 預設圖片會存在：
 
 ```text
-~/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs/
+/home/robertlo/projects/inference_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs/
 ```
 
 檔名會依 trajectory id 自動產生。
@@ -348,7 +348,7 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
 如果想改輸出位置，可以加：
 
 ```bash
---save-plot-dir /home/robertlo/ros2_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs
+--save-plot-dir /home/robertlo/projects/inference_ws/src/ROS2-GR00T-Policy-Inference-Server/eval_outputs
 ```
 
 這個驗證流程對應原本 standalone 指令：
@@ -382,7 +382,7 @@ python scripts/deployment/standalone_inference_script.py \
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -404,7 +404,7 @@ python -m gr00t_policy_srv.test_groot_client \
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -680,7 +680,7 @@ request.action_horizon > 0
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
@@ -751,7 +751,7 @@ python -m gr00t_policy_srv.groot_dataset_eval_client \
 
 ```bash
 conda deactivate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 colcon build --symlink-install --packages-up-to gr00t_policy_srv --cmake-clean-cache
 source install/setup.bash
@@ -764,7 +764,7 @@ source install/setup.bash
 ```bash
 conda deactivate
 source ~/Isaac-GR00T/.venv/bin/activate
-cd ~/ros2_ws
+cd /home/robertlo/projects/inference_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 
